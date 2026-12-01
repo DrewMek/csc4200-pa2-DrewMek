@@ -56,7 +56,9 @@ def encode(flags, seq, ack, payload=b""):
     """Return one complete segment: the 16-byte header (CHECKSUM computed over the
     header with CHECKSUM zero, plus the payload) followed by the payload."""
     # TODO
-    raise NotImplementedError
+    header = HEADER.pack(VERSION, flags, 0, seq, ack, len(payload), 0)
+    csum = checksum(header + payload)
+    return HEADER.pack(VERSION, flags, 0, seq, ack, len(payload), csum) + payload
 
 
 class Invalid(Exception):
@@ -72,4 +74,16 @@ def decode(datagram):
     Invalid with the reason, applying the checks of Specification Section 6.1
     in that order."""
     # TODO
-    raise NotImplementedError
+    #has to be long enough to hold a header or fails makecheck
+    if len(datagram) < HEADER_SIZE:
+        raise Invalid("short")
+    #if it doesnt sum to 0 its bad
+    if checksum(datagram) != 0:
+        raise Invalid("checksum")
+    # _ is reserved or ignored and - out the checksum
+    version, flags, _, seq, ack, length, _ = HEADER.unpack_from(datagram)
+    #final check to verify header according to req
+    if version != VERSION or length > MAX_PAYLOAD or length != len(datagram) - HEADER_SIZE:
+        raise Invalid("header")
+    #if we get here then we win
+    return flags, seq, ack, datagram[HEADER_SIZE:]
