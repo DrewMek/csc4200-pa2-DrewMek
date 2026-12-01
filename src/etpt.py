@@ -37,6 +37,18 @@ def checksum(data):
     one's-complement sum of its 16-bit big-endian words, padding an odd byte with 0.
     Chapter 5, Section 5.3.2 works one by hand."""
     # TODO
+    #keep byte even with padding
+    if len(data) % 2:
+        data = bytes(data) + b"\x00"
+    #add up words
+    s = 0
+    for i in range(0, len(data), 2):
+        s += (data[i] << 8) | data[i + 1]
+    #fold carries into bottom
+    while s >> 16:
+        s = (s & 0xFFFF) + (s >> 16)
+    #1's complement
+    return ~s & 0xFFFF
     raise NotImplementedError
 
 
