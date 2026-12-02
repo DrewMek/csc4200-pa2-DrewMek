@@ -55,6 +55,21 @@ class _Conn:
         self.segments_received = self.duplicates = self.out_of_order = 0
         self.checksum_failures = self.invalid = 0
 
+    def _send_ack(conn):
+        #sends a pure ack this is a helper function for _step
+        conn.sock.sendto(etpt.encode(etpt.ACK, conn.snd_next, conn.rcv_next), conn.peer)
+        conn.acks_sent += 1
+
+    def _send_new(conn, flags, payload=b""):
+        """Send something new then keep until its acked"""
+        seq = conn.snd_next
+        conn.snd_next += 1  # one seq
+        conn.unacked[seq] = [flags, payload, time.monotonic(), False]  #keep for rtt samples!!!
+        ack = 0 if flags & etpt.SYN else conn.rcv_next  # syn = ack 0
+        conn.sock.sendto(etpt.encode(flags, seq, ack, payload), conn.peer)
+        conn.segments_sent += 1  # counts all sending
+        if conn.timer is None:
+            conn.timer = time.monotonic() #starts timer
 
 class ConnectionClosed(Exception):
     """The peer's FIN arrived. `clean` is True when it arrived before any byte
@@ -81,7 +96,11 @@ def set_window(w):
 def listen(addr, port):
     """Bind a UDP socket on addr:port; return a listener."""
     # TODO
-    raise NotImplementedError
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM) #udp babyyy
+    s.bind((addr, port))
+    # no peer until syn
+    # it has to start its sends at seq 1 and expects syn at seq 0
+    return _Conn(s, None, snd_start=1, rcv_start=0)
 
 
 def accept(listener):
