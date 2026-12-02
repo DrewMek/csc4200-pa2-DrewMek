@@ -25,6 +25,36 @@ import etpt            # noqa: F401
 
 _WINDOW = 8
 
+class _Conn:
+    """all the vars for the connector"""
+
+    def __init__(self, sock, peer, snd_start, rcv_start):
+        self.sock = sock
+        self.peer = peer                    # ip and port of other guy
+        self.window = _WINDOW               # ai suggestion: do this now so it only affects later functions
+
+        # sending vars
+        self.base = snd_start               # oldest not acked yet
+        self.snd_next = snd_start           # next new seg seq
+        self.unacked = {}                   # [flags, payload, time first sent, retransmitted]
+        self.timer = None                   # when retransmit started
+        self.rto = etpt.INIT_RTO            # 1/2 a sec until rtt sample
+        self.srtt = None                    # mone until the first Rtt sample
+        self.rttvar = None
+        self.retries = 0                    # retries
+
+        # receiving vars
+        self.rcv_next = rcv_start           # next seq we need
+        self.inbuf = bytearray()            # ordered bytes waiting
+        self.peer_fin = False               # true once fin arrives correctly
+        self.last_heard = time.monotonic()  # last data from other guy
+
+        # stat vars
+        self.segments_sent = self.retransmissions = self.timeouts = 0
+        self.acks_sent = self.rtt_samples = 0
+        self.segments_received = self.duplicates = self.out_of_order = 0
+        self.checksum_failures = self.invalid = 0
+
 
 class ConnectionClosed(Exception):
     """The peer's FIN arrived. `clean` is True when it arrived before any byte
