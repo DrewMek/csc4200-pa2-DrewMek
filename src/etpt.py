@@ -87,3 +87,4 @@ def decode(datagram):
         raise Invalid("header")
     #if we get here then we win
     return flags, seq, ack, datagram[HEADER_SIZE:]
+#hip hip hooray
