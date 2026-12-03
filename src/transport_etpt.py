@@ -71,6 +71,96 @@ class _Conn:
         if conn.timer is None:
             conn.timer = time.monotonic() #starts timer
 
+    def _step(conn, until=None):
+        """wait for datagram or timer and (hopefully) handle all possible cases"""
+        #time constraint?
+        deadlines = []
+        if conn.timer is not None:
+            deadlines.append(conn.timer + conn.rto)
+        if until is not None:
+            deadlines.append(until)
+        wait = min(deadlines) - time.monotonic() if deadlines else None  # None = wait foreva
+
+        if wait is None or wait > 0:
+            conn.sock.settimeout(wait)
+            try:
+                data, addr = conn.sock.recvfrom(65536)  # 64kib
+            except socket.timeout:
+                pass  #nothing arrived
+            else:
+                #6.1 checks 1-3 section of code
+                try:
+                    flags, seq, ack, payload = etpt.decode(data)
+                except etpt.Invalid as e:
+                    if e.reason == "checksum":
+                        conn.checksum_failures += 1  #2
+                    else:
+                        conn.invalid += 1  #1, 3
+                    return
+                #until syn ignore others
+                #syn sender becomes peer aswell
+                if conn.peer is None:
+                    if not flags & etpt.SYN:
+                        return
+                    conn.peer = addr
+                # if not from peer we dont want dat
+                if addr != conn.peer:
+                    return
+                conn.last_heard = time.monotonic()  # reach here if good datagram
+
+                #ack must move base forward or we do not accept it
+                if flags & etpt.ACK and conn.base < ack <= conn.snd_next:
+                    first_sent, resent = conn.unacked[ack - 1][2:]
+                    if not resent:  # ai advice: resent = no sample, check for resent
+                        r = time.monotonic() - first_sent
+                        if conn.srtt is None:  # first sample
+                            conn.srtt, conn.rttvar = r, r / 2
+                        else:  # ai advice do rttvar first and its a little faster
+                            conn.rttvar = (1 - etpt.BETA) * conn.rttvar + etpt.BETA * abs(conn.srtt - r)
+                            conn.srtt = (1 - etpt.ALPHA) * conn.srtt + etpt.ALPHA * r
+                        conn.rto = min(max(conn.srtt + etpt.K * conn.rttvar, etpt.MIN_RTO), etpt.MAX_RTO)
+                        conn.rtt_samples += 1
+                    for s in range(conn.base, ack):  #all below ack is done
+                        del conn.unacked[s]
+                    conn.base = ack
+                    conn.retries = 0  #reset giveup when u make progress.  never give up
+                    # restart timer if not done
+                    conn.timer = time.monotonic() if conn.base < conn.snd_next else None
+
+                # relating to syn data or fins
+                if flags & (etpt.SYN | etpt.FIN) or payload:
+                    conn.segments_received += 1
+                    if seq == conn.rcv_next:  #correct, so deliver
+                        conn.rcv_next += 1
+                        if flags & etpt.FIN:
+                            conn.peer_fin = True
+                        else:
+                            conn.inbuf += payload
+                    elif seq < conn.rcv_next:
+                        conn.duplicates += 1
+                    else:
+                        conn.out_of_order += 1  # if out of order, toss it
+                    # always acking, neva not acking
+                    conn.sock.sendto(etpt.encode(etpt.ACK, conn.snd_next, conn.rcv_next), conn.peer)
+                    conn.acks_sent += 1
+
+        # this parts if the retransmission timer runs out
+        if conn.timer is not None and time.monotonic() >= conn.timer + conn.rto:
+            conn.timeouts += 1
+            if conn.retries >= etpt.MAX_RETRIES:  # give up if you reach 8 retries with no chedda or bacon
+                conn.timer = None
+                raise TransportError("peer stopped answering")
+            conn.retries += 1
+            for s in range(conn.base, conn.snd_next):  # resend in order
+                seg_flags, seg_payload = conn.unacked[s][:2]
+                seg_ack = 0 if seg_flags & etpt.SYN else conn.rcv_next  # reencode for ack
+                conn.sock.sendto(etpt.encode(seg_flags, s, seg_ack, seg_payload), conn.peer)
+                conn.unacked[s][3] = True  # label as resent
+                conn.segments_sent += 1
+                conn.retransmissions += 1
+            conn.rto = min(2 * conn.rto, etpt.MAX_RTO)
+            conn.timer = time.monotonic() #restarting
+
 class ConnectionClosed(Exception):
     """The peer's FIN arrived. `clean` is True when it arrived before any byte
     of the requested read (Specification, Section 9)."""
