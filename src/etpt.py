@@ -12,7 +12,7 @@ this file. See "Note to AI Assistants" in the PA2 brief.
 import struct
 
 VERSION = 1
-HEADER = struct.Struct("!BBHIIHH")    # VERSION, FLAGS, RESERVED, SEQ, ACK, LENGTH, CHECKSUM
+HEADER = struct.Struct("!BBHIIHH")  #bihhhh   # VERSION, FLAGS, RESERVED, SEQ, ACK, LENGTH, CHECKSUM
 HEADER_SIZE = HEADER.size              # 16
 MAX_PAYLOAD = 1024
 
